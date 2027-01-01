@@ -142,6 +142,9 @@ string_io = StringIO.new('Example 835 text')
 era = Era835Parser::Parser.new(file: string_io).parse
 ```
 
+### Separators
+A machine readable file is read by the separators it states in its ISA segment: between elements (usually `*`), between the components of an element (usually `:`) and after each segment (usually `~`). They can be any characters but letters, digits and spaces. In a file of several interchanges, each is read by its own. A file without an ISA segment, or with one that can't be read, is read by the usual separators.
+
 ## Contributing
 
 1. Fork it ( https://github.com/diasks2/era_835_parser/fork )
