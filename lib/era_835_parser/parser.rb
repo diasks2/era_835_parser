@@ -84,7 +84,10 @@ module Era835Parser
 
       file_or_file_path = !file.nil? ? file : file_path
       opened_file = file_or_file_path.respond_to?(:write) ? file_or_file_path : open(file_or_file_path)
-      opened_file.readlines.each do |line|
+      lines = Separators.by_interchange(opened_file.read).flat_map do |interchange, separators|
+        interchange.lines.map { |line| [line, separators] }
+      end
+      lines.each do |line, separators|
         if line.include?("ISA")
           file_type = "machine_readable"
         elsif line.include?("Dear:")
@@ -300,16 +303,17 @@ module Era835Parser
           end
         else
           element_types = []
-          line.split("~").each do |subline|
+          line.split(separators.segment).each do |subline|
             next if subline.strip == ""
 
-            element_type = /[^\*]+/.match(subline)[0]
+            elements = subline.split(separators.element)
+            element_type = elements.find { |element| !element.empty? }
             element_types << element_type
             # puts "-------------"
             # puts element_type
             # puts subline
             # https://www.healthpartnersplans.com/media/100017241/254_Electronic-Remittance-Advice.pdf
-            subline.split("*").each_with_index do |element, index|
+            elements.each_with_index do |element, index|
               case element_type
               when "ST"
                 # Start of new check
@@ -702,7 +706,7 @@ module Era835Parser
                     adjustment = Hash.new
                     adjustment[:provider_id] = plb_provider_id
                     adjustment[:adjustment_date] = plb_adjustment_date
-                    element.split(":").each_with_index do |subelement, i|
+                    element.split(separators.component).each_with_index do |subelement, i|
                       case i
                       when 0
                         # PROVIDER ADJUSTMENT REASON CODE
@@ -897,7 +901,7 @@ module Era835Parser
                   adjustment_groups = Hash.new
                   service_payment_information_loop = true if individual_line_item[:service_date].nil?
                   modifiers = []
-                  element.split(":").each_with_index do |subelement, i|
+                  element.split(separators.component).each_with_index do |subelement, i|
                     case i
                     when 0
                       # Product/Service ID Qualifier
@@ -937,7 +941,7 @@ module Era835Parser
                   individual_line_item[:units_paid] = units_paid unless units_paid.nil?
                 when 6
                   # Submitted procedure, when the payer adjudicated a different one in SVC01
-                  element.split(":").each_with_index do |subelement, i|
+                  element.split(separators.component).each_with_index do |subelement, i|
                     case i
                     when 0
                       # Product/Service ID Qualifier

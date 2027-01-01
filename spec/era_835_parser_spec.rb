@@ -1928,6 +1928,98 @@ RSpec.describe Era835Parser::Parser do
         end
       end
 
+      context 'example_9.835' do
+        # An interchange whose ISA segment states | between elements and ^ between
+        # the components of an element, and the usual ~ after each segment.
+        before :all do
+          @era = Era835Parser::Parser.new(file_path: "../era_835_parser/spec/example_9.835").parse
+          @check = @era[:checks]['66554433']
+        end
+
+        it 'returns the check' do
+          expect(@era[:addressed_to]).to eq('sampleclinic')
+          expect(@era[:checks].count).to eq(1)
+          expect(@check).to include(amount: 18000, date: '09/15/2026', payer_name: 'SAMPLE PLAN', payer_edi_id: '44444', payee: 'SAMPLE THERAPY CLINIC', npi_tax_id: '1234567893')
+        end
+        it 'returns the claim' do
+          expect(@check[:eras].count).to eq(1)
+          expect(@check[:eras][0]).to include(account_number: 'PROF0001', charge_amount: 25000, payment_amount: 18000, payer_claim_control_number: 'PCN0000001', patient_name: 'DOUGH,JANE')
+        end
+        it 'returns the components of the service lines' do
+          line_items = @check[:eras][0][:line_items]
+          expect(line_items.count).to eq(2)
+          expect(line_items[0]).to include(procedure_qualifier: 'HC', cpt_code: '92507', modifiers: ['GN', '59'], original_procedure_code: '92508', payment_amount: 10000, total_adjustment_amount: 5000, reference_number: 'A1B2C3-1')
+          expect(line_items[1]).to include(procedure_qualifier: 'HC', cpt_code: '97530', modifiers: ['GO'], payment_amount: 8000, total_adjustment_amount: 2000, reference_number: 'A1B2C3-2')
+        end
+        it 'returns the components of the provider level adjustment' do
+          expect(@era[:adjustments].values).to eq([{ provider_id: '1234567893', adjustment_date: '12/31/2026', reason_code: 'WO', reason: 'Overpayment Recovery', reference_id: 'REF0001', adjustment_amount: 2000 }])
+        end
+      end
+
+      context 'example_9.835 with its separators replaced' do
+        before :all do
+          @text = File.read("../era_835_parser/spec/example_9.835")
+          @usual = @text.gsub(/[|^]/, '|' => '*', '^' => ':')
+          @era = parse(@text)
+          @check_line_items = @era[:checks]['66554433'][:eras][0][:line_items]
+        end
+
+        def parse(text)
+          Era835Parser::Parser.new(file: StringIO.new(text)).parse
+        end
+
+        {
+          'the usual separators' => ['*', ':', "~\n"],
+          'the usual separators on one line' => ['*', ':', '~'],
+          'another component separator alone' => ['*', '>', "~\n"],
+          'another segment separator alone' => ['*', ':', "'\n"],
+          'the usual separators in each other\'s place' => [':', '~', '*'],
+          'a line break after each segment' => ['|', '>', "\n"],
+          'a Windows line break after each segment' => ['|', '>', "\r\n"],
+          'control characters' => ["\x1D", "\x1F", "\x1C"],
+          'a tab between elements' => ["\t", '\\', "~\n"],
+          'characters with a meaning in a regular expression' => [']', '-', "^\n"]
+        }.each do |name, (element, component, segment)|
+          it "returns the same with #{name}" do
+            separators = { '|' => element, '^' => component, "~\n" => segment }
+            expect(parse(@text.gsub(/\||\^|~\n/, separators))).to eq(@era)
+          end
+        end
+
+        it 'reads a header whose elements are not padded to their lengths' do
+          expect(parse(@text.sub(/\AISA.*$/) { |header| header.gsub(/ +/, '') })).to eq(@era)
+        end
+        it 'reads components by : when the header leaves their separator out' do
+          [@usual, @text.tr('^', ':')].each do |text|
+            ['~', ' ~'].product(["\n", "\r\n", '']).each do |ending, line_break|
+              expect(parse(text.sub(':~', ending).gsub("\n", line_break))).to eq(@era)
+            end
+          end
+        end
+        it 'reads a header followed by another segment than GS' do
+          expect(parse(@text.sub(/^GS/, "TA1|000000101|260915|1200|A|000~\nGS"))).to eq(@era)
+          expect(parse(@text.sub(/^GS.*\n/, ''))).to eq(@era)
+        end
+        it 'reads each interchange of a file by its own separators' do
+          other = @usual.gsub('66554433', '77665544')
+          [@text + other, other + @text, (@text + other).delete("\n"), (other + @text).delete("\n")].each do |text|
+            checks = parse(text)[:checks]
+            expect(checks.keys).to contain_exactly('66554433', '77665544')
+            expect(checks.values.map { |check| check[:eras][0][:line_items] }).to all(eq(@check_line_items))
+          end
+        end
+        it 'keeps the usual separators where they are part of the data' do
+          era = parse(@text.gsub("~\n", "\n").sub('PO BOX 1234', 'BOX*1234 ATTN:CLAIMS ~A'))
+          expect(era[:checks]['66554433'][:payer_address]).to eq('BOX*1234 ATTN:CLAIMS ~A')
+        end
+        it 'reads a file whose header is cut short by the usual separators' do
+          expect(parse(@usual.sub(/\AISA.*$/, 'ISA*00~'))[:checks]).to eq(@era[:checks])
+        end
+        it 'returns no checks when other separators are not stated' do
+          expect(parse(@text.sub(/\AISA.*$/, 'ISA|00~'))[:checks]).to eq({})
+        end
+      end
+
       context 'example_3.835 service line fields' do
         # The fields added for institutional remittances, on a professional remit
         # whose lines carry the paid units (SVC05) and, on two lines, the submitted
